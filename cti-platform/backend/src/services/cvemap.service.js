@@ -1,13 +1,10 @@
-const { exec } = require('child_process');
-const { promisify } = require('util');
+const { spawn } = require('child_process');
 const logger = require('../utils/logger');
 const fs = require('fs').promises;
 const path = require('path');
 const { createCachedCircuitBreaker } = require('../utils/circuit-breaker-factory');
 const { getServiceConfig } = require('../config/resilience-config');
 const { withRetry } = require('../utils/resilience');
-
-const execAsync = promisify(exec);
 
 class CVEMapService {
   constructor() {
@@ -59,6 +56,21 @@ class CVEMapService {
   }
 
   /**
+   * Sanitize arguments to prevent command injection
+   */
+  _sanitizeArgs(args) {
+    // Only allow alphanumeric, dashes, underscores, dots, colons, slashes, and spaces
+    const allowedPattern = /^[a-zA-Z0-9\-._:\/ ]+$/;
+
+    if (!allowedPattern.test(args)) {
+      throw new Error('Invalid characters in CVEMap arguments');
+    }
+
+    // Split args and filter out any empty strings
+    return args.split(' ').filter(arg => arg.trim().length > 0);
+  }
+
+  /**
    * Internal method to execute CVEMap command
    * This is wrapped by circuit breakers
    */
@@ -69,41 +81,80 @@ class CVEMapService {
 
     const timeout = timeoutMs || this.timeout;
 
+    // Sanitize and parse arguments
+    const sanitizedArgs = this._sanitizeArgs(args);
+
+    // Add JSON flag if needed
+    if (parseJson) {
+      sanitizedArgs.push('-json');
+    }
+
     // Add API key if available
     const env = this.apiKey ? { ...process.env, PDCP_API_KEY: this.apiKey } : process.env;
 
-    // Always request JSON output
-    const jsonFlag = parseJson ? '-json' : '';
-    const command = `${this.binaryPath} ${args} ${jsonFlag}`;
-
-    logger.debug(`Executing CVEMap command: ${command}`, {
+    logger.debug(`Executing CVEMap command: ${this.binaryPath} ${sanitizedArgs.join(' ')}`, {
       timeout,
       parseJson
     });
 
-    const { stdout, stderr } = await execAsync(command, {
-      timeout,
-      env,
-      maxBuffer: 10 * 1024 * 1024 // 10MB buffer
+    // Use spawn instead of exec to prevent command injection
+    return new Promise((resolve, reject) => {
+      const proc = spawn(this.binaryPath, sanitizedArgs, {
+        env,
+        timeout
+      });
+
+      let stdout = '';
+      let stderr = '';
+
+      proc.stdout.on('data', (data) => {
+        stdout += data.toString();
+      });
+
+      proc.stderr.on('data', (data) => {
+        stderr += data.toString();
+      });
+
+      proc.on('error', (error) => {
+        reject(new Error(`CVEMap execution failed: ${error.message}`));
+      });
+
+      proc.on('close', (code) => {
+        if (stderr && !stderr.includes('INFO')) {
+          logger.warn('CVEMap stderr:', stderr);
+        }
+
+        if (code !== 0) {
+          reject(new Error(`CVEMap exited with code ${code}: ${stderr}`));
+          return;
+        }
+
+        if (parseJson && stdout.trim()) {
+          try {
+            // Parse JSONL (one JSON object per line)
+            const lines = stdout.trim().split('\n').filter(line => line.trim());
+            const results = lines.map(line => JSON.parse(line));
+            resolve({ success: true, data: results, count: results.length });
+          } catch (parseError) {
+            logger.error('Failed to parse CVEMap JSON output:', parseError.message);
+            reject(new Error('Failed to parse JSON output'));
+            return;
+          }
+        }
+
+        resolve({ success: true, data: stdout.trim() });
+      });
+
+      // Handle timeout
+      const timeoutHandle = setTimeout(() => {
+        proc.kill('SIGTERM');
+        reject(new Error(`CVEMap command timed out after ${timeout}ms`));
+      }, timeout);
+
+      proc.on('close', () => {
+        clearTimeout(timeoutHandle);
+      });
     });
-
-    if (stderr && !stderr.includes('INFO')) {
-      logger.warn('CVEMap stderr:', stderr);
-    }
-
-    if (parseJson && stdout.trim()) {
-      try {
-        // Parse JSONL (one JSON object per line)
-        const lines = stdout.trim().split('\n').filter(line => line.trim());
-        const results = lines.map(line => JSON.parse(line));
-        return { success: true, data: results, count: results.length };
-      } catch (parseError) {
-        logger.error('Failed to parse CVEMap JSON output:', parseError.message);
-        throw new Error('Failed to parse JSON output');
-      }
-    }
-
-    return { success: true, data: stdout.trim() };
   }
 
   /**
@@ -115,8 +166,8 @@ class CVEMapService {
     }
 
     try {
-      const { stdout } = await execAsync(`${this.binaryPath} --version`, { timeout: 5000 });
-      logger.info(`CVEMap version: ${stdout.trim()}`);
+      const result = await this._executeCommandInternal('--version', false, 5000);
+      logger.info(`CVEMap version: ${result.data}`);
       return true;
     } catch (error) {
       logger.warn('CVEMap/vulnx is not available:', error.message);

@@ -28,6 +28,7 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
       POSTGRES_INITDB_ARGS: "-E UTF8 --locale=en_US.UTF-8"
     ports:
+      # SECURITY: For production, bind to localhost only: "127.0.0.1:5432:5432"
       - "${POSTGRES_PORT:-5432}:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
@@ -71,6 +72,7 @@ services:
       --appendonly yes
       --appendfsync everysec
     ports:
+      # SECURITY: For production, bind to localhost only: "127.0.0.1:6379:6379"
       - "${REDIS_PORT:-6379}:6379"
     volumes:
       - redis_data:/data
