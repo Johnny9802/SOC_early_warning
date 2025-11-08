@@ -1,0 +1,227 @@
+# =====================================================
+# DOCKER COMPOSE OVERRIDE EXAMPLE
+# =====================================================
+#
+# USAGE:
+# ------
+# 1. Copy this file: cp docker-compose.override.yml.example docker-compose.override.yml
+# 2. Customize for your local development environment
+# 3. docker-compose automatically merges with docker-compose.yml
+# 4. Never commit docker-compose.override.yml (it's in .gitignore)
+#
+# PURPOSE:
+# --------
+# - Override resource limits for your specific machine
+# - Add local-only services (e.g., pgAdmin, debugging tools)
+# - Customize ports to avoid conflicts
+# - Mount additional volumes for development
+#
+# EXAMPLES BELOW:
+# ---------------
+# Uncomment and modify sections as needed
+# =====================================================
+
+version: '3.8'
+
+services:
+  # ===================================================
+  # ELASTICSEARCH - Resource Customization
+  # ===================================================
+  # Adjust Elasticsearch heap size based on your RAM
+  # See DOCKER_OPTIMIZATION_GUIDE.md for recommendations
+
+  elasticsearch:
+    environment:
+      # For 8GB RAM machine: 2g heap
+      # - "ES_JAVA_OPTS=-Xms2g -Xmx2g"
+
+      # For 16GB RAM machine: 4g heap
+      # - "ES_JAVA_OPTS=-Xms4g -Xmx4g"
+
+      # For 32GB+ RAM machine: 8g heap
+      # - "ES_JAVA_OPTS=-Xms8g -Xmx8g"
+
+      # Development (minimal): 512m heap
+      - "ES_JAVA_OPTS=-Xms512m -Xmx512m"
+
+    # Override resource limits for low-RAM development
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+          cpus: '0.5'
+        reservations:
+          memory: 512M
+          cpus: '0.25'
+
+  # ===================================================
+  # POSTGRESQL - Custom Port (if 5432 is taken)
+  # ===================================================
+  # postgres:
+  #   ports:
+  #     - "5433:5432"  # Use port 5433 on host
+
+  # ===================================================
+  # REDIS - Custom Configuration
+  # ===================================================
+  # redis:
+  #   ports:
+  #     - "6380:6379"  # Use port 6380 on host
+
+  # ===================================================
+  # BACKEND - Development Overrides
+  # ===================================================
+  backend:
+    # Mount source code for hot-reload (already in main compose)
+    volumes:
+      - ./backend:/app
+      - /app/node_modules
+      - backend_logs:/app/logs
+
+      # Additional mounts for local development
+      # - ./backend/local-config.json:/app/config/local.json:ro
+
+    # Override environment variables
+    environment:
+      # Enable debug logging
+      - LOG_LEVEL=debug
+
+      # Disable telemetry for faster development
+      - DISABLE_ANALYTICS=true
+
+      # Custom database connection (if using local PostgreSQL)
+      # - DATABASE_URL=postgresql://user:pass@localhost:5432/cti_platform
+
+    # Expose additional ports for debugging
+    # ports:
+    #   - "3001:3001"    # Main API
+    #   - "9229:9229"    # Node.js debugger
+
+    # Override command for debugging
+    # command: npm run dev:debug
+
+  # ===================================================
+  # FRONTEND - Development Overrides
+  # ===================================================
+  frontend:
+    # Mount source code for hot-reload (already in main compose)
+    volumes:
+      - ./frontend:/app
+      - /app/node_modules
+      - /app/.next
+
+    # Override environment variables
+    environment:
+      # Point to local backend if running outside Docker
+      # - NEXT_PUBLIC_API_URL=http://localhost:3001
+
+      # Enable Next.js debug mode
+      # - DEBUG=true
+
+      # Faster builds for development
+      - NEXT_PRIVATE_SKIP_VALIDATION=1
+
+    # Expose additional ports
+    # ports:
+    #   - "3000:3000"    # Main app
+    #   - "9230:9230"    # Node.js debugger
+
+  # ===================================================
+  # OPENCTI - Resource Reduction for Low-RAM Machines
+  # ===================================================
+  # opencti:
+  #   environment:
+  #     - NODE_OPTIONS=--max-old-space-size=4096  # Reduced from 8192
+  #   deploy:
+  #     resources:
+  #       limits:
+  #         memory: 4G
+  #         cpus: '2.0'
+
+  # ===================================================
+  # WORKERS - Disable for Low-RAM Development
+  # ===================================================
+  # Uncomment to disable workers and save RAM
+
+  # opencti-worker-1:
+  #   profiles: ["disabled"]
+
+  # opencti-worker-2:
+  #   profiles: ["disabled"]
+
+  # ===================================================
+  # KIBANA - Enable for Elasticsearch Monitoring
+  # ===================================================
+  # kibana:
+  #   profiles: []  # Remove profile to enable always
+
+  # ===================================================
+  # ADDITIONAL DEVELOPMENT TOOLS
+  # ===================================================
+
+  # pgAdmin - PostgreSQL GUI
+  # pgadmin:
+  #   image: dpage/pgadmin4:latest
+  #   container_name: cti-pgadmin
+  #   restart: unless-stopped
+  #   environment:
+  #     PGADMIN_DEFAULT_EMAIL: admin@localhost.com
+  #     PGADMIN_DEFAULT_PASSWORD: admin
+  #     PGADMIN_CONFIG_SERVER_MODE: 'False'
+  #   ports:
+  #     - "5050:80"
+  #   networks:
+  #     - cti-network
+  #   depends_on:
+  #     - postgres
+
+  # Redis Commander - Redis GUI
+  # redis-commander:
+  #   image: rediscommander/redis-commander:latest
+  #   container_name: cti-redis-commander
+  #   restart: unless-stopped
+  #   environment:
+  #     - REDIS_HOSTS=local:redis:6379:0:${REDIS_PASSWORD}
+  #   ports:
+  #     - "8081:8081"
+  #   networks:
+  #     - cti-network
+  #   depends_on:
+  #     - redis
+
+  # Elasticsearch Head - Elasticsearch GUI
+  # elasticsearch-head:
+  #   image: mobz/elasticsearch-head:5
+  #   container_name: cti-es-head
+  #   restart: unless-stopped
+  #   ports:
+  #     - "9100:9100"
+  #   networks:
+  #     - cti-network
+  #   depends_on:
+  #     - elasticsearch
+
+  # Mailhog - SMTP testing server
+  # mailhog:
+  #   image: mailhog/mailhog:latest
+  #   container_name: cti-mailhog
+  #   restart: unless-stopped
+  #   ports:
+  #     - "1025:1025"  # SMTP server
+  #     - "8025:8025"  # Web UI
+  #   networks:
+  #     - cti-network
+
+# ===================================================
+# VOLUMES (if you need additional volumes)
+# ===================================================
+# volumes:
+#   custom_volume:
+#     driver: local
+
+# ===================================================
+# NETWORKS (usually not needed, just use cti-network)
+# ===================================================
+# networks:
+#   cti-network:
+#     external: true

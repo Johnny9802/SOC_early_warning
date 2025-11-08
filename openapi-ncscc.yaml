@@ -1,0 +1,623 @@
+openapi: 3.1.0
+info:
+  title: NCSCC Active Attacks API
+  description: |
+    National Cyber Security Command Center (NCSCC) API for real-time cyber attack monitoring.
+
+    This high-performance API aggregates threat intelligence from multiple sources including:
+    - OpenCTI (threat actors, indicators, vulnerabilities)
+    - AlienVault OTX (threat pulses and campaigns)
+    - Shodan (network reconnaissance)
+    - GreyNoise (malicious IP classification)
+    - IPInfo (IP geolocation)
+
+    **Performance Targets:**
+    - Response time: < 500ms (cached)
+    - Response time: < 2000ms (fresh data)
+    - Cache TTL: 2 minutes
+
+  version: 1.0.0
+  contact:
+    name: CTI Platform Support
+    url: https://github.com/yourusername/cti-platform
+  license:
+    name: MIT
+    url: https://opensource.org/licenses/MIT
+
+servers:
+  - url: http://localhost:3001/api/ncscc
+    description: Development server
+  - url: https://api.ncscc.example.com/api/ncscc
+    description: Production server
+
+tags:
+  - name: Active Attacks
+    description: Real-time active cyber attack monitoring
+  - name: Statistics
+    description: Attack statistics and aggregations
+  - name: Health
+    description: Service health and status
+
+paths:
+  /active-attacks:
+    get:
+      tags:
+        - Active Attacks
+      summary: Get active cyber attacks
+      description: |
+        Retrieve currently active cyber attacks with real-time threat intelligence.
+        Data is cached for 2 minutes by default for optimal performance.
+
+        **Use Cases:**
+        - Security Operations Center (SOC) dashboards
+        - Incident response monitoring
+        - Threat intelligence reporting
+        - Real-time attack visualization
+
+      operationId: getActiveAttacks
+      parameters:
+        - name: severity
+          in: query
+          description: Filter by severity level (comma-separated)
+          required: false
+          schema:
+            type: string
+            enum:
+              - critical
+              - high
+              - medium
+              - low
+            example: critical,high
+
+        - name: attackType
+          in: query
+          description: Filter by attack type (comma-separated)
+          required: false
+          schema:
+            type: string
+            enum:
+              - ddos
+              - malware
+              - ransomware
+              - phishing
+              - intrusion
+              - apt_campaign
+              - vulnerability_exploitation
+              - reconnaissance
+              - unknown
+            example: ddos,ransomware
+
+        - name: country
+          in: query
+          description: Filter by destination country (ISO 2-letter code, comma-separated)
+          required: false
+          schema:
+            type: string
+            pattern: '^[A-Z]{2}(,[A-Z]{2})*$'
+            example: IT,US,UK
+
+        - name: limit
+          in: query
+          description: Maximum number of results to return
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 50
+
+        - name: cache
+          in: query
+          description: Use cached data (set to false for fresh data)
+          required: false
+          schema:
+            type: boolean
+            default: true
+
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ActiveAttacksResponse'
+              examples:
+                default:
+                  summary: Default response
+                  value:
+                    success: true
+                    data:
+                      attacks:
+                        - id: ind-abc123
+                          attackId: abc123
+                          sourceIP: 192.168.1.100
+                          sourceCountry: CN
+                          sourceLocation: Beijing, CN
+                          destinationIP: Multiple targets
+                          destinationCountry: IT
+                          destinationRegion: Europe
+                          attackType: malware
+                          severity: critical
+                          timestamp: '2024-10-11T10:30:00.000Z'
+                          detectedAt: '2024-10-11T10:25:00.000Z'
+                          status: active
+                          description: Malicious activity detected from APT28
+                          confidence: 85
+                          source: OpenCTI Indicators
+                      totalCount: 150
+                      displayedCount: 50
+                      statistics:
+                        total: 150
+                        bySeverity:
+                          critical: 25
+                          high: 60
+                          medium: 45
+                          low: 20
+                      filters:
+                        severity: all
+                        attackType: all
+                        country: all
+                        limit: 50
+                      lastUpdate: '2024-10-11T10:30:00.000Z'
+                    metadata:
+                      endpoint: /api/ncscc/active-attacks
+                      responseTime: 245ms
+                      cached: true
+                      timestamp: '2024-10-11T10:32:15.000Z'
+                      performanceTarget: 500ms
+                      performanceMet: true
+
+        '400':
+          description: Invalid request parameters
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                success: false
+                error: Invalid severity parameter
+                details: 'Valid values: critical, high, medium, low. Invalid values: urgent'
+                example: /api/ncscc/active-attacks?severity=critical,high
+
+        '429':
+          description: Rate limit exceeded
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+        '503':
+          description: Service unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /active-attacks/refresh:
+    post:
+      tags:
+        - Active Attacks
+      summary: Force refresh active attacks data
+      description: |
+        Clear cache and fetch fresh data from all threat intelligence sources.
+        Use this endpoint when real-time data is critical for incident response.
+
+      operationId: refreshActiveAttacks
+      responses:
+        '200':
+          description: Cache cleared and fresh data retrieved
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  message:
+                    type: string
+                    example: Cache cleared, fetched fresh data
+                  data:
+                    $ref: '#/components/schemas/ActiveAttacksData'
+                  metadata:
+                    $ref: '#/components/schemas/Metadata'
+
+        '500':
+          description: Failed to refresh data
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /health:
+    get:
+      tags:
+        - Health
+      summary: Get service health status
+      description: |
+        Check NCSCC service health and availability of data sources.
+        Returns operational status and information about external service connectivity.
+
+      operationId: getHealthStatus
+      responses:
+        '200':
+          description: Service operational
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: '#/components/schemas/HealthData'
+                  metadata:
+                    $ref: '#/components/schemas/Metadata'
+
+        '503':
+          description: Service degraded
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: '#/components/schemas/HealthData'
+
+  /statistics:
+    get:
+      tags:
+        - Statistics
+      summary: Get attack statistics
+      description: |
+        Get aggregated statistics about active attacks including breakdowns by
+        severity, type, and destination country.
+
+      operationId: getStatistics
+      responses:
+        '200':
+          description: Statistics retrieved successfully
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: '#/components/schemas/Statistics'
+                  metadata:
+                    $ref: '#/components/schemas/Metadata'
+
+        '500':
+          description: Failed to fetch statistics
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /attack-types:
+    get:
+      tags:
+        - Statistics
+      summary: Get available attack types
+      description: |
+        Get list of all available attack types for filtering with descriptions.
+
+      operationId: getAttackTypes
+      responses:
+        '200':
+          description: Attack types list
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/AttackType'
+                  metadata:
+                    $ref: '#/components/schemas/Metadata'
+
+components:
+  schemas:
+    ActiveAttacksResponse:
+      type: object
+      properties:
+        success:
+          type: boolean
+          example: true
+        data:
+          $ref: '#/components/schemas/ActiveAttacksData'
+        metadata:
+          $ref: '#/components/schemas/Metadata'
+
+    ActiveAttacksData:
+      type: object
+      properties:
+        attacks:
+          type: array
+          items:
+            $ref: '#/components/schemas/Attack'
+        totalCount:
+          type: integer
+          description: Total number of attacks matching filters
+          example: 150
+        displayedCount:
+          type: integer
+          description: Number of attacks returned in this response
+          example: 50
+        statistics:
+          $ref: '#/components/schemas/Statistics'
+        filters:
+          $ref: '#/components/schemas/AppliedFilters'
+        lastUpdate:
+          type: string
+          format: date-time
+          description: Timestamp of last data update
+
+    Attack:
+      type: object
+      properties:
+        id:
+          type: string
+          description: Unique attack identifier
+          example: ind-abc123
+        attackId:
+          type: string
+          description: Source-specific attack ID
+          example: abc123
+        sourceIP:
+          type: string
+          description: Source IP address
+          example: 192.168.1.100
+        sourceCountry:
+          type: string
+          description: Source country (ISO 2-letter code)
+          example: CN
+        sourceLocation:
+          type: string
+          description: Source location (city, country)
+          example: Beijing, CN
+        destinationIP:
+          type: string
+          description: Destination IP or target description
+          example: Multiple targets
+        destinationCountry:
+          type: string
+          description: Destination country
+          example: IT
+        destinationRegion:
+          type: string
+          description: Destination region
+          example: Europe
+        attackType:
+          type: string
+          enum:
+            - ddos
+            - malware
+            - ransomware
+            - phishing
+            - intrusion
+            - apt_campaign
+            - vulnerability_exploitation
+            - reconnaissance
+            - unknown
+          example: malware
+        severity:
+          type: string
+          enum:
+            - critical
+            - high
+            - medium
+            - low
+          example: critical
+        timestamp:
+          type: string
+          format: date-time
+          description: Attack timestamp
+        detectedAt:
+          type: string
+          format: date-time
+          description: Detection timestamp
+        status:
+          type: string
+          enum:
+            - active
+            - monitoring
+          example: active
+        description:
+          type: string
+          description: Attack description
+          example: Malicious activity detected from APT28
+        confidence:
+          type: integer
+          minimum: 0
+          maximum: 100
+          description: Confidence score (0-100)
+          example: 85
+        source:
+          type: string
+          description: Data source
+          example: OpenCTI Indicators
+        indicators:
+          type: array
+          items:
+            type: object
+            properties:
+              type:
+                type: string
+              value:
+                type: string
+              confidence:
+                type: integer
+        references:
+          type: array
+          items:
+            type: string
+
+    Statistics:
+      type: object
+      properties:
+        total:
+          type: integer
+          example: 150
+        bySeverity:
+          type: object
+          properties:
+            critical:
+              type: integer
+            high:
+              type: integer
+            medium:
+              type: integer
+            low:
+              type: integer
+        byType:
+          type: array
+          items:
+            type: object
+            properties:
+              type:
+                type: string
+              count:
+                type: integer
+        byCountry:
+          type: array
+          items:
+            type: object
+            properties:
+              country:
+                type: string
+              count:
+                type: integer
+
+    AppliedFilters:
+      type: object
+      properties:
+        severity:
+          type: string
+          example: all
+        attackType:
+          type: string
+          example: all
+        country:
+          type: string
+          example: all
+        limit:
+          type: integer
+          example: 50
+
+    HealthData:
+      type: object
+      properties:
+        status:
+          type: string
+          enum:
+            - operational
+            - degraded
+          example: operational
+        services:
+          type: object
+          properties:
+            openCTI:
+              type: boolean
+            shodan:
+              type: boolean
+            greynoise:
+              type: boolean
+            otx:
+              type: boolean
+            ipinfo:
+              type: boolean
+        healthyServices:
+          type: integer
+          example: 4
+        totalServices:
+          type: integer
+          example: 5
+        cacheValid:
+          type: boolean
+          example: true
+        lastCacheUpdate:
+          type: string
+          format: date-time
+          nullable: true
+
+    AttackType:
+      type: object
+      properties:
+        id:
+          type: string
+          example: ddos
+        name:
+          type: string
+          example: DDoS Attack
+        description:
+          type: string
+          example: Distributed Denial of Service - overwhelming target with traffic
+
+    Metadata:
+      type: object
+      properties:
+        endpoint:
+          type: string
+          example: /api/ncscc/active-attacks
+        responseTime:
+          type: string
+          example: 245ms
+        cached:
+          type: boolean
+          example: true
+        timestamp:
+          type: string
+          format: date-time
+        performanceTarget:
+          type: string
+          example: 500ms
+        performanceMet:
+          type: boolean
+          example: true
+
+    ErrorResponse:
+      type: object
+      properties:
+        success:
+          type: boolean
+          example: false
+        error:
+          type: string
+          example: Invalid severity parameter
+        details:
+          type: string
+          example: 'Valid values: critical, high, medium, low'
+        example:
+          type: string
+          example: /api/ncscc/active-attacks?severity=critical,high
+        metadata:
+          $ref: '#/components/schemas/Metadata'
+
+  securitySchemes:
+    ApiKeyAuth:
+      type: apiKey
+      in: header
+      name: X-API-Key
+      description: API key for authentication (future implementation)
+
+security: []

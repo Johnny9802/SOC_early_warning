@@ -1,0 +1,911 @@
+openapi: 3.0.3
+info:
+  title: CTI Platform Authentication API
+  description: |
+    Authentication and authorization API for the Cyber Threat Intelligence Platform.
+
+    ## Authentication Flow
+
+    1. **Registration**: Create a new user account
+    2. **Login**: Obtain access token and refresh token
+    3. **Access Protected Resources**: Use access token in Authorization header
+    4. **Refresh Token**: Get new access token when expired
+    5. **Logout**: Revoke tokens and end session
+
+    ## Token Lifetimes
+    - Access Token: 15 minutes
+    - Refresh Token: 7 days
+
+    ## Security Features
+    - bcrypt password hashing (12 rounds)
+    - JWT with HS256 algorithm
+    - Token blacklist for revocation
+    - HttpOnly cookies for refresh tokens
+    - Account lockout after 5 failed attempts
+    - Rate limiting on auth endpoints
+  version: 1.0.0
+  contact:
+    name: CTI Platform Team
+    email: admin@cti-platform.local
+  license:
+    name: MIT
+    url: https://opensource.org/licenses/MIT
+
+servers:
+  - url: http://localhost:3001/api
+    description: Development server
+  - url: https://cti-platform.example.com/api
+    description: Production server (placeholder)
+
+tags:
+  - name: Authentication
+    description: User authentication and session management
+  - name: User Management
+    description: User account operations (admin only)
+
+paths:
+  /auth/register:
+    post:
+      tags:
+        - Authentication
+      summary: Register new user
+      description: |
+        Create a new user account. Passwords must meet complexity requirements:
+        - Minimum 12 characters
+        - At least one uppercase letter
+        - At least one lowercase letter
+        - At least one digit
+        - At least one special character (@$!%*?&)
+      operationId: registerUser
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RegisterRequest'
+            examples:
+              admin:
+                summary: Register admin user
+                value:
+                  username: admin
+                  email: admin@example.com
+                  password: SecureP@ssw0rd123!
+                  role: admin
+              analyst:
+                summary: Register analyst user
+                value:
+                  username: analyst1
+                  email: analyst@example.com
+                  password: An@lyst2024!Pass
+                  role: analyst
+              viewer:
+                summary: Register viewer user
+                value:
+                  username: viewer1
+                  email: viewer@example.com
+                  password: V13w3r#Pass2024!
+      responses:
+        '201':
+          description: User created successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RegisterResponse'
+              example:
+                success: true
+                data:
+                  id: 123e4567-e89b-12d3-a456-426614174000
+                  username: analyst1
+                  email: analyst@example.com
+                  role: analyst
+                  permissions:
+                    - vulnerabilities:read
+                    - vulnerabilities:write
+                    - devices:read
+                    - devices:write
+                  created_at: '2024-11-02T10:30:00Z'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '409':
+          description: Username or email already exists
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                success: false
+                error: Username already exists
+        '429':
+          $ref: '#/components/responses/RateLimitError'
+
+  /auth/login:
+    post:
+      tags:
+        - Authentication
+      summary: Login user
+      description: |
+        Authenticate with username and password. Returns an access token (short-lived)
+        and sets a refresh token as an HttpOnly cookie (long-lived).
+
+        **Rate Limit**: 10 requests per 15 minutes per IP
+
+        **Account Lockout**: Account locked for 15 minutes after 5 failed attempts
+      operationId: loginUser
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+            example:
+              username: analyst1
+              password: An@lyst2024!Pass
+      responses:
+        '200':
+          description: Login successful
+          headers:
+            Set-Cookie:
+              description: Refresh token (HttpOnly, Secure, SameSite=Strict)
+              schema:
+                type: string
+                example: refreshToken=eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...; HttpOnly; Secure; SameSite=Strict; Max-Age=604800; Path=/api/auth
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoginResponse'
+              example:
+                success: true
+                data:
+                  accessToken: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjNlNDU2Ny1lODliLTEyZDMtYTQ1Ni00MjY2MTQxNzQwMDAiLCJ1c2VybmFtZSI6ImFuYWx5c3QxIiwicm9sZSI6ImFuYWx5c3QiLCJwZXJtaXNzaW9ucyI6WyJ2dWxuZXJhYmlsaXRpZXM6cmVhZCIsInZ1bG5lcmFiaWxpdGllczp3cml0ZSJdLCJpYXQiOjE2OTkwMTIzNDUsImV4cCI6MTY5OTAxMzI0NX0.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c
+                  tokenType: Bearer
+                  expiresIn: 900
+                  user:
+                    id: 123e4567-e89b-12d3-a456-426614174000
+                    username: analyst1
+                    email: analyst@example.com
+                    role: analyst
+                    permissions:
+                      - vulnerabilities:read
+                      - vulnerabilities:write
+                      - devices:read
+                      - devices:write
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          description: Invalid credentials
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                invalid_credentials:
+                  summary: Wrong password
+                  value:
+                    success: false
+                    error: Invalid username or password
+                account_locked:
+                  summary: Account locked
+                  value:
+                    success: false
+                    error: Account locked due to too many failed attempts. Try again in 15 minutes.
+                    locked_until: '2024-11-02T11:00:00Z'
+        '429':
+          $ref: '#/components/responses/RateLimitError'
+
+  /auth/refresh:
+    post:
+      tags:
+        - Authentication
+      summary: Refresh access token
+      description: |
+        Obtain a new access token using the refresh token from cookies.
+        Implements token rotation: old refresh token is invalidated, new one issued.
+      operationId: refreshToken
+      parameters:
+        - in: cookie
+          name: refreshToken
+          required: true
+          schema:
+            type: string
+          description: Refresh token (automatically sent by browser)
+      responses:
+        '200':
+          description: Token refreshed successfully
+          headers:
+            Set-Cookie:
+              description: New refresh token (HttpOnly, Secure, SameSite=Strict)
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RefreshResponse'
+              example:
+                success: true
+                data:
+                  accessToken: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...
+                  tokenType: Bearer
+                  expiresIn: 900
+        '401':
+          description: Invalid or expired refresh token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                missing_token:
+                  summary: No refresh token
+                  value:
+                    success: false
+                    error: Refresh token required
+                invalid_token:
+                  summary: Invalid token
+                  value:
+                    success: false
+                    error: Invalid refresh token
+                expired_token:
+                  summary: Expired token
+                  value:
+                    success: false
+                    error: Refresh token expired. Please login again.
+        '403':
+          description: Refresh token blacklisted (user logged out)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                success: false
+                error: Refresh token has been revoked
+
+  /auth/logout:
+    post:
+      tags:
+        - Authentication
+      summary: Logout user
+      description: |
+        Revoke access token and refresh token. Adds tokens to blacklist in Redis.
+        Clears refresh token cookie.
+      operationId: logoutUser
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: cookie
+          name: refreshToken
+          required: false
+          schema:
+            type: string
+          description: Refresh token (automatically sent by browser)
+      responses:
+        '200':
+          description: Logout successful
+          headers:
+            Set-Cookie:
+              description: Clears refresh token cookie
+              schema:
+                type: string
+                example: refreshToken=; HttpOnly; Secure; SameSite=Strict; Max-Age=0; Path=/api/auth
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessResponse'
+              example:
+                success: true
+                message: Logout successful
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+
+  /auth/me:
+    get:
+      tags:
+        - Authentication
+      summary: Get current user
+      description: Retrieve the currently authenticated user's profile
+      operationId: getCurrentUser
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: User profile retrieved
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserProfileResponse'
+              example:
+                success: true
+                data:
+                  id: 123e4567-e89b-12d3-a456-426614174000
+                  username: analyst1
+                  email: analyst@example.com
+                  role: analyst
+                  permissions:
+                    - vulnerabilities:read
+                    - vulnerabilities:write
+                    - devices:read
+                    - devices:write
+                  is_active: true
+                  last_login: '2024-11-02T10:30:00Z'
+                  created_at: '2024-10-01T09:00:00Z'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+
+  /auth/change-password:
+    post:
+      tags:
+        - Authentication
+      summary: Change password
+      description: Change the password for the currently authenticated user
+      operationId: changePassword
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChangePasswordRequest'
+            example:
+              currentPassword: An@lyst2024!Pass
+              newPassword: N3wS3cur3P@ss2024!
+      responses:
+        '200':
+          description: Password changed successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessResponse'
+              example:
+                success: true
+                message: Password changed successfully
+        '400':
+          description: Validation error or password requirements not met
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                weak_password:
+                  summary: Weak password
+                  value:
+                    success: false
+                    error: Password does not meet complexity requirements
+                same_password:
+                  summary: Same password
+                  value:
+                    success: false
+                    error: New password must be different from current password
+        '401':
+          description: Current password incorrect or authentication required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                wrong_password:
+                  summary: Wrong current password
+                  value:
+                    success: false
+                    error: Current password is incorrect
+                unauthorized:
+                  $ref: '#/components/responses/UnauthorizedError'
+
+  /users:
+    get:
+      tags:
+        - User Management
+      summary: List all users
+      description: Retrieve a list of all users (admin only)
+      operationId: listUsers
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: query
+          name: role
+          schema:
+            type: string
+            enum: [admin, analyst, viewer]
+          description: Filter by role
+        - in: query
+          name: is_active
+          schema:
+            type: boolean
+          description: Filter by active status
+        - in: query
+          name: limit
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 50
+          description: Number of users to return
+        - in: query
+          name: offset
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
+          description: Number of users to skip
+      responses:
+        '200':
+          description: Users retrieved successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserListResponse'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+
+  /users/{userId}:
+    get:
+      tags:
+        - User Management
+      summary: Get user by ID
+      description: Retrieve a specific user's details (admin only)
+      operationId: getUserById
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/UserId'
+      responses:
+        '200':
+          description: User retrieved successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserProfileResponse'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          description: User not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                success: false
+                error: User not found
+
+    put:
+      tags:
+        - User Management
+      summary: Update user
+      description: Update a user's details (admin only)
+      operationId: updateUser
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/UserId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateUserRequest'
+            example:
+              role: admin
+              is_active: true
+              permissions:
+                - vulnerabilities:read
+                - vulnerabilities:write
+                - users:read
+                - users:write
+      responses:
+        '200':
+          description: User updated successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserProfileResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          description: User not found
+
+    delete:
+      tags:
+        - User Management
+      summary: Delete user
+      description: Delete a user account (admin only)
+      operationId: deleteUser
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/UserId'
+      responses:
+        '200':
+          description: User deleted successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessResponse'
+              example:
+                success: true
+                message: User deleted successfully
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          description: User not found
+
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: |
+        JWT access token obtained from /auth/login or /auth/refresh.
+        Format: `Authorization: Bearer <token>`
+
+  parameters:
+    UserId:
+      name: userId
+      in: path
+      required: true
+      description: User UUID
+      schema:
+        type: string
+        format: uuid
+      example: 123e4567-e89b-12d3-a456-426614174000
+
+  schemas:
+    RegisterRequest:
+      type: object
+      required:
+        - username
+        - email
+        - password
+      properties:
+        username:
+          type: string
+          minLength: 3
+          maxLength: 30
+          pattern: '^[a-zA-Z0-9]+$'
+          description: Alphanumeric username
+          example: analyst1
+        email:
+          type: string
+          format: email
+          maxLength: 255
+          description: Valid email address
+          example: analyst@example.com
+        password:
+          type: string
+          minLength: 12
+          format: password
+          description: |
+            Password must meet complexity requirements:
+            - Minimum 12 characters
+            - At least one uppercase letter
+            - At least one lowercase letter
+            - At least one digit
+            - At least one special character (@$!%*?&)
+          example: SecureP@ssw0rd123!
+        role:
+          type: string
+          enum: [admin, analyst, viewer]
+          default: viewer
+          description: User role (default: viewer)
+          example: analyst
+
+    RegisterResponse:
+      type: object
+      properties:
+        success:
+          type: boolean
+          example: true
+        data:
+          type: object
+          properties:
+            id:
+              type: string
+              format: uuid
+              example: 123e4567-e89b-12d3-a456-426614174000
+            username:
+              type: string
+              example: analyst1
+            email:
+              type: string
+              format: email
+              example: analyst@example.com
+            role:
+              type: string
+              enum: [admin, analyst, viewer]
+              example: analyst
+            permissions:
+              type: array
+              items:
+                type: string
+              example:
+                - vulnerabilities:read
+                - vulnerabilities:write
+                - devices:read
+                - devices:write
+            created_at:
+              type: string
+              format: date-time
+              example: '2024-11-02T10:30:00Z'
+
+    LoginRequest:
+      type: object
+      required:
+        - username
+        - password
+      properties:
+        username:
+          type: string
+          description: Username or email
+          example: analyst1
+        password:
+          type: string
+          format: password
+          description: User password
+          example: An@lyst2024!Pass
+
+    LoginResponse:
+      type: object
+      properties:
+        success:
+          type: boolean
+          example: true
+        data:
+          type: object
+          properties:
+            accessToken:
+              type: string
+              description: JWT access token (15 min lifetime)
+              example: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...
+            tokenType:
+              type: string
+              enum: [Bearer]
+              example: Bearer
+            expiresIn:
+              type: integer
+              description: Token expiration time in seconds
+              example: 900
+            user:
+              $ref: '#/components/schemas/UserProfile'
+
+    RefreshResponse:
+      type: object
+      properties:
+        success:
+          type: boolean
+          example: true
+        data:
+          type: object
+          properties:
+            accessToken:
+              type: string
+              description: New JWT access token
+              example: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...
+            tokenType:
+              type: string
+              enum: [Bearer]
+              example: Bearer
+            expiresIn:
+              type: integer
+              description: Token expiration time in seconds
+              example: 900
+
+    UserProfileResponse:
+      type: object
+      properties:
+        success:
+          type: boolean
+          example: true
+        data:
+          $ref: '#/components/schemas/UserProfile'
+
+    UserProfile:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          example: 123e4567-e89b-12d3-a456-426614174000
+        username:
+          type: string
+          example: analyst1
+        email:
+          type: string
+          format: email
+          example: analyst@example.com
+        role:
+          type: string
+          enum: [admin, analyst, viewer]
+          example: analyst
+        permissions:
+          type: array
+          items:
+            type: string
+          example:
+            - vulnerabilities:read
+            - vulnerabilities:write
+            - devices:read
+            - devices:write
+        is_active:
+          type: boolean
+          example: true
+        last_login:
+          type: string
+          format: date-time
+          example: '2024-11-02T10:30:00Z'
+        created_at:
+          type: string
+          format: date-time
+          example: '2024-10-01T09:00:00Z'
+
+    ChangePasswordRequest:
+      type: object
+      required:
+        - currentPassword
+        - newPassword
+      properties:
+        currentPassword:
+          type: string
+          format: password
+          description: Current password
+          example: An@lyst2024!Pass
+        newPassword:
+          type: string
+          format: password
+          minLength: 12
+          description: New password (must meet complexity requirements)
+          example: N3wS3cur3P@ss2024!
+
+    UpdateUserRequest:
+      type: object
+      properties:
+        email:
+          type: string
+          format: email
+          example: newemail@example.com
+        role:
+          type: string
+          enum: [admin, analyst, viewer]
+          example: admin
+        permissions:
+          type: array
+          items:
+            type: string
+          example:
+            - vulnerabilities:read
+            - vulnerabilities:write
+            - users:read
+        is_active:
+          type: boolean
+          example: true
+
+    UserListResponse:
+      type: object
+      properties:
+        success:
+          type: boolean
+          example: true
+        data:
+          type: object
+          properties:
+            users:
+              type: array
+              items:
+                $ref: '#/components/schemas/UserProfile'
+            total:
+              type: integer
+              example: 25
+            limit:
+              type: integer
+              example: 50
+            offset:
+              type: integer
+              example: 0
+
+    SuccessResponse:
+      type: object
+      properties:
+        success:
+          type: boolean
+          example: true
+        message:
+          type: string
+          example: Operation successful
+
+    ErrorResponse:
+      type: object
+      properties:
+        success:
+          type: boolean
+          example: false
+        error:
+          type: string
+          description: Error message
+          example: Validation failed
+        details:
+          type: array
+          description: Detailed validation errors (optional)
+          items:
+            type: object
+            properties:
+              field:
+                type: string
+                example: password
+              message:
+                type: string
+                example: Password must include uppercase, lowercase, number, and special character
+
+  responses:
+    ValidationError:
+      description: Validation error
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            success: false
+            error: Validation failed
+            details:
+              - field: password
+                message: Password must be at least 12 characters long
+              - field: email
+                message: Must be a valid email address
+
+    UnauthorizedError:
+      description: Authentication required
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            success: false
+            error: Authentication required
+
+    ForbiddenError:
+      description: Insufficient permissions
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            success: false
+            error: Insufficient permissions. Admin role required.
+
+    RateLimitError:
+      description: Rate limit exceeded
+      headers:
+        X-RateLimit-Limit:
+          description: Request limit per window
+          schema:
+            type: integer
+            example: 10
+        X-RateLimit-Remaining:
+          description: Remaining requests in current window
+          schema:
+            type: integer
+            example: 0
+        X-RateLimit-Reset:
+          description: Unix timestamp when the rate limit resets
+          schema:
+            type: integer
+            example: 1699013245
+        Retry-After:
+          description: Seconds until rate limit resets
+          schema:
+            type: integer
+            example: 600
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            success: false
+            error: Too many requests. Please try again in 10 minutes.
+            retry_after: 600

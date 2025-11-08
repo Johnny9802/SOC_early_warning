@@ -1,0 +1,72 @@
+# =====================================================
+# CTI PLATFORM BACKEND - PRODUCTION DOCKERFILE
+# Multi-stage build for optimized production image
+# =====================================================
+
+# ===================================================
+# STAGE 1: Build dependencies
+# ===================================================
+FROM node:18-alpine AS dependencies
+
+# Install build dependencies
+RUN apk add --no-cache \
+    python3 \
+    make \
+    g++ \
+    libc6-compat
+
+WORKDIR /app
+
+# Copy package files
+COPY package*.json ./
+
+# Install production dependencies only
+RUN npm ci --only=production --ignore-scripts && \
+    npm cache clean --force
+
+# ===================================================
+# STAGE 2: Production runtime
+# ===================================================
+FROM node:18-alpine AS production
+
+# Install runtime dependencies
+RUN apk add --no-cache \
+    tini \
+    curl \
+    ca-certificates
+
+# Create non-root user
+RUN addgroup -g 1001 -S nodejs && \
+    adduser -S nodejs -u 1001
+
+WORKDIR /app
+
+# Copy dependencies from build stage
+COPY --from=dependencies --chown=nodejs:nodejs /app/node_modules ./node_modules
+
+# Copy application code
+COPY --chown=nodejs:nodejs package*.json ./
+COPY --chown=nodejs:nodejs src ./src
+
+# Create necessary directories
+RUN mkdir -p logs && chown -R nodejs:nodejs logs
+
+# Set environment
+ENV NODE_ENV=production \
+    PORT=3001
+
+# Switch to non-root user
+USER nodejs
+
+# Expose port
+EXPOSE 3001
+
+# Health check
+HEALTHCHECK --interval=30s --timeout=10s --start-period=60s --retries=3 \
+    CMD curl -f http://localhost:3001/api/health || exit 1
+
+# Use tini for proper signal handling
+ENTRYPOINT ["/sbin/tini", "--"]
+
+# Start application
+CMD ["node", "src/server.js"]

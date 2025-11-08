@@ -1,0 +1,115 @@
+# Prometheus Alert Rules for CTI Platform
+
+groups:
+  - name: cti_platform_alerts
+    interval: 30s
+    rules:
+      # High error rate alert
+      - alert: HighErrorRate
+        expr: rate(http_requests_total{status=~"5.."}[5m]) > 0.05
+        for: 5m
+        labels:
+          severity: critical
+          component: backend
+        annotations:
+          summary: "High error rate detected"
+          description: "Error rate is {{ $value | humanizePercentage }} for {{ $labels.route }}"
+
+      # Slow response time alert
+      - alert: SlowResponseTime
+        expr: histogram_quantile(0.95, rate(http_request_duration_seconds_bucket[5m])) > 5
+        for: 10m
+        labels:
+          severity: warning
+          component: backend
+        annotations:
+          summary: "Slow response time detected"
+          description: "95th percentile latency is {{ $value }}s for {{ $labels.route }}"
+
+      # Database connection pool exhaustion
+      - alert: DatabaseConnectionPoolExhausted
+        expr: pg_stat_database_numbackends{datname="cti_platform"} > 18
+        for: 5m
+        labels:
+          severity: critical
+          component: database
+        annotations:
+          summary: "PostgreSQL connection pool nearly exhausted"
+          description: "{{ $value }} connections active (limit: 20)"
+
+      # Redis memory usage high
+      - alert: RedisMemoryHigh
+        expr: (redis_memory_used_bytes / redis_memory_max_bytes) > 0.9
+        for: 10m
+        labels:
+          severity: warning
+          component: cache
+        annotations:
+          summary: "Redis memory usage is high"
+          description: "Redis using {{ $value | humanizePercentage }} of available memory"
+
+      # OpenCTI circuit breaker open
+      - alert: OpenCTICircuitBreakerOpen
+        expr: opencti_circuit_breaker_closed == 0
+        for: 5m
+        labels:
+          severity: critical
+          component: opencti
+        annotations:
+          summary: "OpenCTI circuit breaker is open"
+          description: "OpenCTI integration is failing, circuit breaker activated"
+
+      # API quota nearly exhausted
+      - alert: APIQuotaNearlyExhausted
+        expr: (api_quota_used / api_quota_limit) > 0.9
+        for: 30m
+        labels:
+          severity: warning
+          component: external_api
+        annotations:
+          summary: "API quota nearly exhausted for {{ $labels.service }}"
+          description: "{{ $labels.service }} quota at {{ $value | humanizePercentage }}"
+
+      # Rate limit exceeded frequently
+      - alert: RateLimitExceededFrequently
+        expr: rate(rate_limit_exceeded_total[10m]) > 1
+        for: 15m
+        labels:
+          severity: warning
+          component: rate_limiter
+        annotations:
+          summary: "Rate limits being exceeded frequently"
+          description: "{{ $value }} rate limit violations per second on {{ $labels.tier }}"
+
+      # External API down
+      - alert: ExternalAPIDown
+        expr: external_api_health_status == 0
+        for: 5m
+        labels:
+          severity: warning
+          component: external_api
+        annotations:
+          summary: "External API is down: {{ $labels.service }}"
+          description: "{{ $labels.service }} has been unreachable for 5+ minutes"
+
+      # Container restart frequency
+      - alert: ContainerRestartingFrequently
+        expr: rate(container_last_seen{name=~"cti-.*"}[15m]) > 2
+        for: 15m
+        labels:
+          severity: warning
+          component: docker
+        annotations:
+          summary: "Container restarting frequently: {{ $labels.name }}"
+          description: "Container {{ $labels.name }} has restarted {{ $value }} times"
+
+      # Disk space low
+      - alert: DiskSpaceLow
+        expr: (node_filesystem_avail_bytes / node_filesystem_size_bytes) < 0.1
+        for: 10m
+        labels:
+          severity: critical
+          component: system
+        annotations:
+          summary: "Disk space critically low"
+          description: "Only {{ $value | humanizePercentage }} disk space remaining on {{ $labels.mountpoint }}"

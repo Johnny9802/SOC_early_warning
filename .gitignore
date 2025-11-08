@@ -1,0 +1,91 @@
+# Development archives (non per GitHub)
+archive_docs/
+archive_scripts/
+
+# Dependencies
+node_modules/
+.pnp
+.pnp.js
+
+# Testing
+coverage/
+
+# Next.js & Build
+.next/
+out/
+build/
+dist/
+
+# Database
+*.db
+*.db-journal
+*.sqlite
+*.sqlite3
+cti_platform.db
+
+# Environment Variables & Secrets
+# CRITICAL: Never commit these files!
+.env
+.env.local
+.env.*.local
+.env.development
+.env.staging
+.env.production
+.env.backup
+.env.bak
+.env.old
+*.env.backup*
+
+# Secret Management
+secrets/
+.secrets/
+credentials/
+*.key
+*.pem
+*.p12
+*.pfx
+*.crt
+*.csr
+*.apikey
+*.token
+api-keys.txt
+tokens.txt
+
+# Logs
+logs/
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+lerna-debug.log*
+backend.log
+
+# Documentation files (generated during development)
+*_SUMMARY.txt
+*_SUMMARY.md
+*SUMMARY*.txt
+*SUMMARY*.md
+DELIVERY_*.txt
+NCSCC_*.txt
+TIMERANGE_*.txt
+CVE_*_SUMMARY.txt
+STREAMING_*.txt
+CRITICAL_FIXES_*.txt
+FILES_SUMMARY.txt
+WINSTON_MIGRATION_SUMMARY.txt
+
+# OS
+.DS_Store
+Thumbs.db
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# Misc
+.cache/
+.temp/
+tmp/

@@ -1,0 +1,58 @@
+# Prometheus Configuration for CTI Platform
+# Scrapes metrics from the backend API
+
+global:
+  scrape_interval: 15s # Scrape every 15 seconds
+  evaluation_interval: 15s # Evaluate rules every 15 seconds
+  external_labels:
+    monitor: 'cti-platform'
+    environment: 'development'
+
+# Alerting configuration (optional)
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: []
+          # - alertmanager:9093
+
+# Load rules (optional)
+rule_files:
+  # - "alerts/*.yml"
+
+# Scrape configurations
+scrape_configs:
+  # CTI Platform Backend Metrics
+  - job_name: 'cti-platform-backend'
+    scrape_interval: 10s
+    scrape_timeout: 5s
+    metrics_path: '/api/metrics'
+    static_configs:
+      - targets: ['cti-backend:3001']
+        labels:
+          service: 'backend'
+          component: 'api'
+
+  # Alternative: If running backend locally (not in Docker)
+  # Uncomment this and comment the above if backend runs on host
+  # - job_name: 'cti-platform-backend-local'
+  #   scrape_interval: 10s
+  #   metrics_path: '/api/metrics'
+  #   static_configs:
+  #     - targets: ['host.docker.internal:3001']
+  #       labels:
+  #         service: 'backend'
+  #         component: 'api'
+
+  # Prometheus self-monitoring
+  - job_name: 'prometheus'
+    static_configs:
+      - targets: ['localhost:9090']
+        labels:
+          service: 'prometheus'
+
+  # Node Exporter (optional - for system metrics)
+  # - job_name: 'node-exporter'
+  #   static_configs:
+  #     - targets: ['node-exporter:9100']
+  #       labels:
+  #         service: 'node-exporter'

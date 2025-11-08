@@ -1,0 +1,122 @@
+# =====================================================
+# MULTI-STAGE DOCKERFILE FOR CTI PLATFORM FRONTEND
+# Optimized for Next.js with build caching
+# =====================================================
+
+# ===================================================
+# Stage 1: Dependencies
+# ===================================================
+FROM node:18-alpine AS deps
+
+# Install compatibility libraries
+RUN apk add --no-cache libc6-compat
+
+WORKDIR /app
+
+# Copy package files only (better layer caching)
+COPY package.json package-lock.json* ./
+
+# Install dependencies
+RUN npm ci --only=production && \
+    cp -R node_modules /prod_node_modules && \
+    npm ci
+
+# ===================================================
+# Stage 2: Builder
+# ===================================================
+FROM node:18-alpine AS builder
+
+WORKDIR /app
+
+# Copy dependencies from deps stage
+COPY --from=deps /app/node_modules ./node_modules
+
+# Copy source code
+COPY . .
+
+# Set build-time environment variables
+ARG NODE_ENV=production
+ARG NEXT_PUBLIC_API_URL
+ARG NEXT_PUBLIC_OPENCTI_URL
+
+ENV NODE_ENV=${NODE_ENV}
+ENV NEXT_PUBLIC_API_URL=${NEXT_PUBLIC_API_URL}
+ENV NEXT_PUBLIC_OPENCTI_URL=${NEXT_PUBLIC_OPENCTI_URL}
+ENV NEXT_TELEMETRY_DISABLED=1
+
+# Build Next.js application
+RUN npm run build
+
+# ===================================================
+# Stage 3: Development
+# ===================================================
+FROM node:18-alpine AS development
+
+WORKDIR /app
+
+# Install development tools
+RUN apk add --no-cache curl
+
+# Copy all node_modules from deps
+COPY --from=deps /app/node_modules ./node_modules
+
+# Copy application code
+COPY . .
+
+# Set environment for development
+ENV NODE_ENV=development
+ENV WATCHPACK_POLLING=true
+ENV CHOKIDAR_USEPOLLING=true
+ENV NEXT_TELEMETRY_DISABLED=1
+
+# Expose Next.js port
+EXPOSE 3000
+
+# Health check
+HEALTHCHECK --interval=30s --timeout=10s --retries=5 --start-period=150s \
+  CMD curl -f http://localhost:3000 || exit 1
+
+# Start development server with explicit host binding
+CMD ["npm", "run", "dev", "--", "-H", "0.0.0.0"]
+
+# ===================================================
+# Stage 4: Production
+# ===================================================
+FROM node:18-alpine AS production
+
+WORKDIR /app
+
+# Install production runtime dependencies
+RUN apk add --no-cache curl
+
+# Create non-root user for security
+RUN addgroup -g 1001 -S nodejs && \
+    adduser -S nextjs -u 1001
+
+# Copy production dependencies
+COPY --from=deps /prod_node_modules ./node_modules
+
+# Copy built Next.js application
+COPY --from=builder /app/public ./public
+COPY --from=builder /app/.next/standalone ./
+COPY --from=builder /app/.next/static ./.next/static
+
+# Set ownership
+RUN chown -R nextjs:nodejs /app
+
+# Switch to non-root user
+USER nextjs
+
+# Set environment
+ENV NODE_ENV=production
+ENV NEXT_TELEMETRY_DISABLED=1
+
+# Expose port
+EXPOSE 3000
+
+# Health check
+HEALTHCHECK --interval=30s --timeout=10s --retries=3 --start-period=60s \
+  CMD curl -f http://localhost:3000 || exit 1
+
+# Start production server
+CMD ["node", "server.js"]

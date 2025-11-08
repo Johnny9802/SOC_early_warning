@@ -1,0 +1,187 @@
+version: '3.8'
+
+services:
+  # PostgreSQL - Primary Database
+  postgres:
+    image: postgres:16-alpine
+    container_name: cti-postgres
+    environment:
+      POSTGRES_DB: cti_platform
+      POSTGRES_USER: cti_user
+      POSTGRES_PASSWORD: cti_password_dev
+      PGDATA: /var/lib/postgresql/data/pgdata
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./backend/database/migrations:/docker-entrypoint-initdb.d
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U cti_user -d cti_platform"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - cti-network
+
+  # Redis - Cache & Session Store
+  redis:
+    image: redis:7-alpine
+    container_name: cti-redis
+    command: redis-server --appendonly yes --requirepass cti_redis_dev
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "--raw", "incr", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    networks:
+      - cti-network
+
+  # Elasticsearch - Full-text search & analytics
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.11.0
+    container_name: cti-elasticsearch
+    environment:
+      - discovery.type=single-node
+      - "ES_JAVA_OPTS=-Xms512m -Xmx512m"
+      - xpack.security.enabled=false
+      - xpack.security.enrollment.enabled=false
+    ports:
+      - "9200:9200"
+      - "9300:9300"
+    volumes:
+      - elasticsearch_data:/usr/share/elasticsearch/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:9200/_cluster/health || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+    networks:
+      - cti-network
+    mem_limit: 1g
+
+  # Kibana - Elasticsearch UI
+  kibana:
+    image: docker.elastic.co/kibana/kibana:8.11.0
+    container_name: cti-kibana
+    environment:
+      - ELASTICSEARCH_HOSTS=http://elasticsearch:9200
+    ports:
+      - "5601:5601"
+    depends_on:
+      elasticsearch:
+        condition: service_healthy
+    networks:
+      - cti-network
+    mem_limit: 512m
+
+  # Backend API
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile.dev
+    container_name: cti-backend
+    environment:
+      NODE_ENV: development
+
+      # Database
+      DATABASE_URL: postgresql://cti_user:cti_password_dev@postgres:5432/cti_platform
+
+      # Redis
+      REDIS_URL: redis://:cti_redis_dev@redis:6379
+
+      # Elasticsearch
+      ELASTICSEARCH_URL: http://elasticsearch:9200
+
+      # API Keys (from existing .env)
+      VIRUSTOTAL_API_KEY: ${VIRUSTOTAL_API_KEY}
+      ABUSEIPDB_API_KEY: ${ABUSEIPDB_API_KEY}
+      CVEFEED_API_KEY: ${CVEFEED_API_KEY}
+
+      # New API Keys (add to .env)
+      GREYNOISE_API_KEY: ${GREYNOISE_API_KEY:-demo_key}
+      SHODAN_API_KEY: ${SHODAN_API_KEY:-demo_key}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+
+      # OpenCTI
+      OPENCTI_URL: ${OPENCTI_URL:-http://opencti:8080}
+      OPENCTI_TOKEN: ${OPENCTI_TOKEN:-}
+
+      # App Config
+      PORT: 3001
+      CORS_ORIGIN: http://localhost:3000
+
+    ports:
+      - "3001:3001"
+    volumes:
+      - ./backend:/app
+      - /app/node_modules
+      - ./backend/database:/app/database
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      elasticsearch:
+        condition: service_healthy
+    networks:
+      - cti-network
+    command: npm run dev
+
+  # Frontend
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile.dev
+    container_name: cti-frontend
+    environment:
+      NODE_ENV: development
+      NEXT_PUBLIC_API_URL: http://localhost:3001
+      NEXT_TELEMETRY_DISABLED: 1
+    ports:
+      - "3000:3000"
+    volumes:
+      - ./frontend:/app
+      - /app/node_modules
+      - /app/.next
+    depends_on:
+      - backend
+    networks:
+      - cti-network
+    command: npm run dev
+
+  # OpenCTI (Optional - community threat intel platform)
+  # Uncomment if you want full OpenCTI integration
+  # opencti:
+  #   image: opencti/platform:5.12.0
+  #   container_name: cti-opencti
+  #   environment:
+  #     - APP__PORT=8080
+  #     - APP__ADMIN__EMAIL=admin@opencti.io
+  #     - APP__ADMIN__PASSWORD=admin
+  #     - APP__ADMIN__TOKEN=changeme
+  #     - REDIS_HOSTNAME=redis
+  #     - REDIS_PASSWORD=cti_redis_dev
+  #     - ELASTICSEARCH_URL=http://elasticsearch:9200
+  #   ports:
+  #     - "8080:8080"
+  #   depends_on:
+  #     - redis
+  #     - elasticsearch
+  #   networks:
+  #     - cti-network
+
+volumes:
+  postgres_data:
+    driver: local
+  redis_data:
+    driver: local
+  elasticsearch_data:
+    driver: local
+
+networks:
+  cti-network:
+    driver: bridge
